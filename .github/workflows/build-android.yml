@@ -1,0 +1,88 @@
+name: Build Android
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Create Android project
+        run: npx cap add android
+
+      - name: Camera permission and app icons
+        run: |
+          sed -i 's#<application#<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n    <application#' android/app/src/main/AndroidManifest.xml
+          rm -rf android/app/src/main/res/mipmap-anydpi-v26
+          cp -r resources/android/res/* android/app/src/main/res/
+          npx cap sync android
+      - name: Fixed text size (ignore system font scale)
+        run: |
+          F=$(find android/app/src/main/java -name MainActivity.java)
+          cat > "$F" <<'JAVA'
+          package jo.zad.app;
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+          public class MainActivity extends BridgeActivity {
+            @Override public void onCreate(Bundle b) { super.onCreate(b); }
+            @Override public void onStart() { super.onStart(); try { getBridge().getWebView().getSettings().setTextZoom(100); } catch (Exception e) {} }
+            @Override public void onResume() { super.onResume(); try { getBridge().getWebView().getSettings().setTextZoom(100); } catch (Exception e) {} }
+          }
+          JAVA
+          sed -i 's/^          //' "$F"
+
+      - name: Accept Android licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Build release APK and AAB
+        run: |
+          chmod +x android/gradlew
+          cd android && ./gradlew assembleRelease bundleRelease --no-daemon
+
+      - name: Sign
+        run: |
+          set -e
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > release.keystore
+            SP="$KEYSTORE_PASSWORD"; AL="$KEY_ALIAS"; KP="$KEY_PASSWORD"
+            echo "Signing with your permanent key."
+          else
+            echo "::warning::No KEYSTORE secrets found. Using a temporary key: install works, but each build has a different key, so uninstall the old app before installing a new build."
+            SP=temp12345; AL=temp; KP=temp12345
+            keytool -genkeypair -keystore release.keystore -storepass "$SP" -keypass "$KP" -alias "$AL" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=ZAD"
+          fi
+          APK_IN=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          "$BT/zipalign" -p -f 4 "$APK_IN" aligned.apk
+          "$BT/apksigner" sign --ks release.keystore --ks-pass "pass:$SP" --ks-key-alias "$AL" --key-pass "pass:$KP" --out zad.apk aligned.apk
+          "$BT/apksigner" verify zad.apk
+          cp android/app/build/outputs/bundle/release/app-release.aab zad.aab
+          jarsigner -keystore release.keystore -storepass "$SP" -keypass "$KP" zad.aab "$AL"
+          rm -f release.keystore
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: نسخة رقم ${{ github.run_number }}
+          files: |
+            zad.apk
+            zad.aab
