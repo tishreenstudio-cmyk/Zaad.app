@@ -19,8 +19,8 @@ function add(kind,data,id){id=id||uid();DB.items[id]={id,kind,data,deleted:false
 function upd(id,patch){const i=DB.items[id];if(!i)return;i.data=Object.assign({},i.data,patch);i.updated_at=nowISO();i.dirty=true;saveDB();touched()}
 function del(id){const i=DB.items[id];if(!i)return;i.deleted=true;i.updated_at=nowISO();i.dirty=true;saveDB();touched()}
 let tT=null;function touched(){clearTimeout(tT);tT=setTimeout(()=>{sync();rescheduleAll()},1500)}
-const PREF_DEF={theme:'auto',method:'jordan',asr:1,city:'amman',lat:31.95,lng:35.91,cityName:'عمّان',pr:{fajr:1,dhuhr:1,asr:1,maghrib:1,isha:1},before:10,home:['prayer','tasks','quran','study','goals','groups','progress'],hide:[],tawjihi:false,examDate:'',cats:[]};
-function pref(){const i=DB.items.pref;return Object.assign({},PREF_DEF,i&&!i.deleted?i.data:{})}
+const PREF_DEF={theme:'auto',method:'jordan',asr:1,city:'amman',lat:31.95,lng:35.91,cityName:'عمّان',pr:{fajr:1,dhuhr:1,asr:1,maghrib:1,isha:1},before:10,home:['prayer','tasks','quran','study','goals','groups'],hide:[],tawjihi:false,examDate:'',cats:[]};
+function pref(){const i=DB.items.pref,p=Object.assign({},PREF_DEF,i&&!i.deleted?i.data:{});p.home=p.home.filter(k=>k!=='progress');return p}
 function setPref(p){if(DB.items.pref)upd('pref',p);else add('pref',p,'pref')}
 /* ---------- auth / api ---------- */
 async function raw(path,o={}){const r=await fetch(SB+path,{method:o.method||'GET',headers:Object.assign({apikey:KEY,'Content-Type':'application/json'},o.headers||{}),body:o.body?JSON.stringify(o.body):undefined});let j=null;const t=await r.text();try{j=t?JSON.parse(t):null}catch(e){}return{ok:r.ok,status:r.status,json:j}}
